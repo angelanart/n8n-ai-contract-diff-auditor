@@ -1,0 +1,362 @@
+{
+  "name": "AI Contract & Document Diff Auditor",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Аудитор змін у документах",
+        "formDescription": "Завантажте початкову та оновлену версії документа для пошуку розбіжностей.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Document Title",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "old_version",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": ".pdf, .txt"
+            },
+            {
+              "fieldLabel": "new_version",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": ".pdf, .txt"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.7,
+      "position": [
+        -448,
+        0
+      ],
+      "id": "ec78877f-b06c-4e09-b738-859d5f5fc349",
+      "name": "On form submission",
+      "webhookId": "c57dcf3a-c1aa-4b50-8cef-108f045fb540"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "old_version",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        -288,
+        0
+      ],
+      "id": "f9ce9da8-488a-4b0f-82fd-3b99e7b54e20",
+      "name": "Extract Old PDF"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "new_version",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        -128,
+        0
+      ],
+      "id": "6738ddba-da42-4da5-ae68-17d57511f777",
+      "name": "Extract New PDF"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "models/gemini-3-flash-preview"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=Ти — прискіпливий фінансовий та юридичний аудитор. Порівняй дві редакції документа (Стару і Нову) та знайди ВСІ розбіжності: у сумах, ПДВ, умовах доставки, строках оплати, строках поставки, гарантії, штрафних санкціях та праві на розірвання договору.\n\nПоверни відповідь ВИКЛЮЧНО у форматі валідного JSON без жодних пояснень поза JSON, за такою структурою:\n{\n  \"total_changes\": число_знайдених_змін,\n  \"critical_risks_count\": кількість_критичних_або_високих_ризиків,\n  \"executive_summary\": \"Короткий висновок для керівника (2-3 речення) про те, чи безпечно підписувати нову редакцію\",\n  \"changes\": [\n    {\n      \"clause\": \"Номер і назва пункту договору\",\n      \"was\": \"Як було у старій редакції\",\n      \"became\": \"Як стало у новій редакції\",\n      \"risk_level\": \"Критичний / Високий / Середній / Низький\",\n      \"impact\": \"Пояснення фінансового або юридичного ризику для Замовника\"\n    }\n  ]\n}\n\n--- СТАРА РЕДАКЦІЯ (ОРИГІНАЛ) ---\n{{ $('Extract Old PDF').item.json.text }}\n\n--- НОВА РЕДАКЦІЯ (ОНОВЛЕНА) ---\n{{ $('Extract New PDF').item.json.text }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        64,
+        0
+      ],
+      "id": "393339da-dc02-4172-84f2-d6ac2e35d18b",
+      "name": "Message a model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "vcI0xw2XjUBMM3y3",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawText = $input.first().json.content.parts[0].text;\nconst audit = JSON.parse(rawText);\n\n// Отримуємо назву документа та поточну дату для реєстру\nconst formItem = $('On form submission').first().json;\nconst docTitle = formItem['Document Title'] || 'Договір без назви';\nconst checkDate = new Date().toLocaleDateString('uk-UA');\n\n// Формуємо готовий структурований текст для Google Документа\nlet reportLines = [\n  `АКТ АУДИТОРСЬКОЇ ПЕРЕВІРКИ ЗМІН У ДОКУМЕНТІ`,\n  `Документ: ${docTitle}`,\n  `Дата перевірки: ${checkDate}`,\n  `Виявлено змін: ${audit.total_changes} | Критичних/високих ризиків: ${audit.critical_risks_count}`,\n  ``,\n  `ЗАГАЛЬНИЙ ВИСНОВОК АУДИТОРА:`,\n  `${audit.executive_summary}`,\n  ``,\n  `ДЕТАЛЬНИЙ РОЗБІР РОЗБІЖНОСТЕЙ:`\n];\n\naudit.changes.forEach((item, index) => {\n  reportLines.push(\n    ``,\n    `${index + 1}. ${item.clause} [Рівень ризику: ${item.risk_level}]`,\n    `   • Було: ${item.was}`,\n    `   • Стало: ${item.became}`,\n    `   • Ризик / Вплив: ${item.impact}`\n  );\n});\n\nreturn [{\n  json: {\n    check_date: checkDate,\n    document_title: docTitle,\n    total_changes: audit.total_changes,\n    critical_risks_count: audit.critical_risks_count,\n    executive_summary: audit.executive_summary,\n    full_report_text: reportLines.join('\\n'),\n    changes: audit.changes\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        368,
+        0
+      ],
+      "id": "d8f2b248-9426-44d7-a7f2-fcf133622c58",
+      "name": "Parse Audit JSON"
+    },
+    {
+      "parameters": {
+        "folderId": "1ePYYzTnt_SWV32wV4jebbpwFNP--fsFs",
+        "title": "=Акт перевірки — {{ $json.document_title }} ({{ $json.check_date }})"
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        560,
+        0
+      ],
+      "id": "ee8a4501-722a-44b1-b1c1-59d04bfea61f",
+      "name": "Create Audit Doc",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "QhJTKOIIpHHtI7Cw",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "={{ $json.id }}",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "insert",
+              "text": "={{ $('Parse Audit JSON').item.json.full_report_text }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        736,
+        0
+      ],
+      "id": "e6ad3877-6b1a-4d1b-9c85-36b7bec0c028",
+      "name": "Write Audit Report",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "QhJTKOIIpHHtI7Cw",
+          "name": "Google Docs account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "19GJqqjac08ZYmIyKjfwLeAhn4pxIe2SKSq8FmMx-nu4",
+          "mode": "list",
+          "cachedResultName": "Реєстр перевірки змін",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/19GJqqjac08ZYmIyKjfwLeAhn4pxIe2SKSq8FmMx-nu4/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Лист1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/19GJqqjac08ZYmIyKjfwLeAhn4pxIe2SKSq8FmMx-nu4/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Дата перевірки": "={{ $('Parse Audit JSON').item.json.check_date }}",
+            "Назва документа": "={{ $('Parse Audit JSON').item.json.document_title }}",
+            "Кількість змін": "={{ $('Parse Audit JSON').item.json.total_changes }}",
+            "Критичні ризики": "={{ $('Parse Audit JSON').item.json.critical_risks_count }}",
+            "Короткий висновок": "={{ $('Parse Audit JSON').item.json.executive_summary }}",
+            "Посилання на звіт": "=https://docs.google.com/document/d/{{ $('Create Audit Doc').item.json.id }}/edit"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Дата перевірки",
+              "displayName": "Дата перевірки",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Назва документа",
+              "displayName": "Назва документа",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Кількість змін",
+              "displayName": "Кількість змін",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Критичні ризики",
+              "displayName": "Критичні ризики",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Короткий висновок",
+              "displayName": "Короткий висновок",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Посилання на звіт",
+              "displayName": "Посилання на звіт",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        960,
+        0
+      ],
+      "id": "e0b38ba7-a0dd-40a3-9ab9-3d8de66b9aca",
+      "name": "Log to Registry",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "ht4lACV3w4nQ49WR",
+          "name": "Google Sheets account 2"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Extract Old PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Old PDF": {
+      "main": [
+        [
+          {
+            "node": "Extract New PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract New PDF": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Parse Audit JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Audit JSON": {
+      "main": [
+        [
+          {
+            "node": "Create Audit Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Audit Doc": {
+      "main": [
+        [
+          {
+            "node": "Write Audit Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Audit Report": {
+      "main": [
+        [
+          {
+            "node": "Log to Registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "d17e1734-e382-48c1-81e6-f01e2d4a86e5",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "76526774b8dd9f4d4ac2ab593c4518f011217636baeeae4b11b70ec10b4a94f0"
+  },
+  "nodeGroups": [],
+  "id": "WLRpoHlzayATJQnS",
+  "tags": []
+}
